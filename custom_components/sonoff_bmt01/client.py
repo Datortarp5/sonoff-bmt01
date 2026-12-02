@@ -507,6 +507,8 @@ class BMT01Client:
             raise ValueError("unsupported unit")
         async with self._command_lock:
             self._require_ready()
+            self.unit = None
+            self._notify_listeners()
             try:
                 await self._request(
                     CMD_UNIT_SET, CMD_COMMON_RESPONSE, bytes([value]), attempts=1
@@ -588,6 +590,11 @@ class BMT01Client:
                     for i, value in enumerate(changes)
                 )
                 expected = encode_calibration(target)
+                # Once a write may reach the device, the previous read is no
+                # longer authoritative, even if cancellation prevents verification.
+                self.calibration_offsets = None
+                self.calibration_valid = False
+                self._notify_listeners()
                 try:
                     await self._request(
                         CMD_CALIBRATION_SET, CMD_COMMON_RESPONSE, expected, attempts=1
@@ -773,3 +780,4 @@ class BMT01Client:
                 self.battery = level
                 self._battery_future.set_result(level)
                 self._notify_listeners()
+

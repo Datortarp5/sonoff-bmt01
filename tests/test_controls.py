@@ -186,6 +186,32 @@ class SettingsClientTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.client.calibration_busy)
         self.assertEqual(len(self.device.commands), count)
 
+    async def test_cancel_after_calibration_write_invalidates_old_readback(self):
+        await self.prime()
+        self.stage(3, 5)
+        task = asyncio.create_task(self.client.async_apply_calibration())
+        while True:
+            data = await asyncio.wait_for(self.client._client.written.get(), 1)
+            if data[:2] == bytes.fromhex("1101"):
+                break
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        self.assertFalse(self.client.calibration_valid)
+        self.assertIsNone(self.client.calibration_offsets)
+        self.assertEqual(await self.client.async_read_calibration(), (0, 0, 0, 5))
+
+    async def test_cancel_after_unit_write_invalidates_old_unit(self):
+        self.client.unit = 0
+        task = asyncio.create_task(self.client.async_set_unit(1))
+        data = await asyncio.wait_for(self.client._client.written.get(), 1)
+        self.assertEqual(data[:2], bytes.fromhex("1b01"))
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        self.assertIsNone(self.client.unit)
+        self.assertEqual(await self.client.async_read_unit(), 1)
+
     async def test_apply_rereads_and_preserves_untouched_remote_offsets(self):
         await self.prime()
         self.stage(3, 2)
@@ -340,3 +366,4 @@ class SettingsClientTests(unittest.IsolatedAsyncioTestCase):
             await self.client._run()
         self.client._entry.async_start_reauth.assert_called_once_with(self.client.hass)
         self.assertEqual(self.client.session_state, "reauth_required")
+
