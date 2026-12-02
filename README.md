@@ -12,6 +12,9 @@ A Home Assistant custom integration for the **SONOFF BMT01** Bluetooth BBQ meat 
 - Per-probe **status** (`ok`, `not_connected`, `too_high`, `too_low`, `invalid`)
 - **Battery** level
 - **Connected** status, so you can alert when the thermometer drops off
+- Verified **device display unit** selection (Celsius/Fahrenheit)
+- Per-probe **stored calibration offsets** and separate drafts with an explicit **Apply calibration** button
+- **Key replacement** without recreating entities, plus credential-free **diagnostics**
 - Works through **ESPHome Bluetooth proxies**, giving whole-house range
 - Automatic reconnect when the thermometer is switched back on
 
@@ -46,7 +49,7 @@ The thermometer only sends data after a challenge-response handshake encrypted w
    jq '.. | objects | select((.productModel? // "") == "BMT01" or ((.name? // "") | test("bmt|thermo|bbq";"i"))) | {name, deviceid, productModel, apikey, devicekey}' /config/.storage/sonoff/*.json
    ```
 
-3. Note the `apikey` (UUID format) and the `deviceid`. If `apikey` is rejected, try `devicekey`.
+3. Note the raw account `apikey` (UUID format) and the `deviceid`. The integration derives MD5 itself: do not paste an already-derived digest. Device-key authentication was observed during pairing, but is not a guaranteed alternative for normal bound operation.
 4. You can remove SonoffLAN afterwards if you don't otherwise use it.
 
 > Treat the key like a password: it belongs to your eWeLink account.
@@ -84,6 +87,55 @@ One device, **BMT01**, with the entities below (entity IDs are the defaults).
 | Probe 1–4 status | `sensor.bmt01_probe_1_status` | – | ~every 2 s | See the status values below |
 | Battery | `sensor.bmt01_battery` | % | on connect, then every 30 min | Diagnostic; keeps its last value while the thermometer is off |
 | Connected | `binary_sensor.bmt01_connected` | – | on change | Diagnostic; on after authentication and sync |
+| Connection stage | `sensor.bmt01_connection_stage` | – | on change | Connecting, authenticating, syncing, ready, disconnected or reauth required |
+| Device temperature unit | `select.bmt01_device_temperature_unit` | – | verified readback | Changes the thermometer display, not HA sensor units |
+| Probe 1–4 offset | `sensor.bmt01_probe_1_offset` | °C difference | readback | Actual stored offset, never an optimistic draft |
+| Probe 1–4 offset draft | `number.bmt01_probe_1_offset_draft` | °C difference | local edits | Integer -10..10; editing sends nothing to the device |
+| Apply calibration | `button.bmt01_apply_calibration` | – | explicit press | Fresh read, one table write, then verification |
+| Discard calibration drafts | `button.bmt01_discard_calibration_drafts` | – | explicit press | Clears local drafts without writing |
+| Refresh device settings | `button.bmt01_refresh_device_settings` | – | explicit press | Reads current unit and calibration again |
+
+### Device settings and calibration
+
+After sync, the integration attempts read-only calibration and unit requests.
+Telemetry keeps working if either optional read fails. Use **Refresh device
+settings** to retry. Unit changes are shown only after a readback confirms the
+actual device setting. Probe temperature sensors always remain native Celsius;
+Home Assistant can convert those sensors to your preferred display unit.
+
+To calibrate, edit one or more **offset draft** numbers, then press **Apply
+calibration** once. These values are absolute stored offsets, not increments.
+For example, choosing +2 replaces that probe's offset with +2 °C.
+The operation rereads the complete table, preserves probes without explicit
+drafts, writes one table, and checks its readback using a new telemetry ticket.
+Stored-offset sensors report decoded device readback only. Offset units are
+temperature differences and intentionally have no temperature device class.
+
+An unrecognized calibration layout prevents writes. A lost acknowledgement
+causes a verification read, not an automatic second write. Failed verification
+keeps your drafts; inspect the actual-offset sensors before trying again.
+Drafts are discarded on disconnect/reload and never replayed automatically.
+Supported stored offsets outside the draft range are preserved on untouched
+probes. The Fahrenheit companion saturates at +/-15, as in the validated
+Arduino implementation; draft and readback values are always Celsius.
+
+These settings commands were validated in the earlier standalone client and
+Arduino implementation. Their HA/ESPHome-proxy port still needs real-device
+testing; offline tests are not hardware validation.
+
+### Replacing a key and downloading diagnostics
+
+Use the integration entry's **Reconfigure** action to enter a replacement raw
+account apikey after rebinding. A rejected authentication also opens HA's
+reauthentication flow. The replacement is saved and the integration reloads;
+the next BLE handshake validates it. Existing device/entity identities remain.
+An offline device can therefore accept a replacement key, but it does not mean
+that key has been successfully authenticated yet.
+
+Download diagnostics from the integration entry for connection stage, telemetry
+age, attempt/timeout counters, error codes, unit and offset validity. The
+download uses an explicit whitelist: it excludes account keys, MD5 bytes,
+calibration wire material, Bluetooth address and raw notifications.
 
 ### Probe status values
 
@@ -102,7 +154,7 @@ The status values are passed through exactly as the thermometer reports them:
 | What | Interval |
 |---|---|
 | Probe temperatures | Pushed by the thermometer about every 2 s, no polling |
-| Battery | First read about 2 s after connecting, then every 30 min (retries every 60 s on failure) |
+| Battery | First read after the optional settings reads, then every 30 min (retries every 60 s on failure) |
 | Reconnect | After 5 s, 10 s, 30 s, then every 60 s while the thermometer is off or out of range |
 
 ## Good to know
@@ -116,7 +168,8 @@ The status values are passed through exactly as the thermometer reports them:
 
 ## Not supported (yet)
 
-Setting the on-device alarms, temperature unit and calibration, and reading on-device history. The protocol for these is partly known but not reliable enough yet.
+Setting the on-device alarms and reading on-device history. Their formats still
+need further capture and validation.
 
 ## Troubleshooting
 
@@ -126,7 +179,7 @@ Enable debug logging on the integration card (⋮ → **Enable debug logging**),
 |---|---|
 | `not in range of any connectable adapter or proxy` | Thermometer off or out of range, or the proxy isn't in active mode |
 | `authentication timed out` | The eWeLink app is still connected; close it |
-| `the key is wrong` | Use the other key (`apikey` ↔ `devicekey`) |
+| Authentication rejected / key repair | Replace the raw apikey using Reconfigure or the reauthentication flow; check which account the thermometer is currently bound to |
 
 ## Credits
 
@@ -155,3 +208,7 @@ The validated probe format is decoded once using MD5(key), then read as four
 little-endian Celsius words. Unsupported frames are rejected rather than
 automatically trying a second mask. Additional firmware formats need explicit
 packet fixtures before being enabled.
+
+CI also imports every integration platform with the declared minimum Home
+Assistant version installed. This checks real API imports, not a running HA
+server, frontend behavior or Bluetooth hardware.

@@ -34,6 +34,16 @@ CMD_BATTERY_LEVEL_RESPONSE = 0x0102
 CMD_PROBE_TEMPERATURE_RESPONSE = 0x0104
 CMD_HISTORY_RESPONSE = 0x0108
 CMD_COMMON_RESPONSE = 0xFFFF
+CMD_CALIBRATION_SET = 0x0111
+CMD_CALIBRATION_REQUEST = 0x0113
+CMD_CALIBRATION_RESPONSE = 0x0114
+CMD_UNIT_REQUEST = 0x0119
+CMD_UNIT_RESPONSE = 0x011A
+CMD_UNIT_SET = 0x011B
+
+OFFSET_MIN = -10
+OFFSET_MAX = 10
+UNIT_NAMES = {0: "Celsius", 1: "Fahrenheit"}
 
 COMMAND_NAMES = {
     CMD_BATTERY_LEVEL_RESPONSE: "BATTERY_LEVEL_RESPONSE",
@@ -191,3 +201,60 @@ class FrameBuffer:
             frames.append(bytes(self._buffer[:end]))
             del self._buffer[:end]
         return frames
+
+
+def validate_offset(value: int) -> int:
+    """Validate an explicit integer Celsius offset from the control UI."""
+    if type(value) is not int or not OFFSET_MIN <= value <= OFFSET_MAX:
+        raise ValueError(f"offset must be an integer in {OFFSET_MIN}..{OFFSET_MAX}")
+    return value
+
+
+def fahrenheit_offset(celsius: int) -> int:
+    """Round a temperature difference away from zero and saturate its slot."""
+    magnitude = min(15, (abs(celsius) * 9 + 2) // 5)
+    return -magnitude if celsius < 0 else magnitude
+
+
+def _encode_offset(value: int) -> int:
+    return (abs(value) << 8) | (0x80 if value < 0 else 0)
+
+
+def _decode_offset(word: int) -> int:
+    magnitude, sign = word >> 8, word & 0xFF
+    if magnitude > 15 or sign not in (0, 0x80):
+        raise ValueError("unsupported calibration word")
+    if magnitude == 0 and sign:
+        raise ValueError("noncanonical negative zero")
+    return -magnitude if sign else magnitude
+
+
+def encode_calibration(offsets: tuple[int, ...]) -> bytes:
+    """Build the decrypted 16-byte C/F calibration body for four probes.
+
+    MD5 XOR belongs to build_control. Applying it here would encrypt twice.
+    """
+    if len(offsets) != PROBE_COUNT:
+        raise ValueError("expected four offsets")
+    words = []
+    for value in offsets:
+        # Existing readback can contain +/-15; UI drafts are restricted to +/-10.
+        if type(value) is not int or not -15 <= value <= 15:
+            raise ValueError("unsupported stored offset")
+        words.extend((_encode_offset(value), _encode_offset(fahrenheit_offset(value))))
+    return struct.pack(">8H", *words)
+
+
+def decode_calibration(payload: bytes) -> tuple[int, ...]:
+    """Validate and decode all C/F companions from decrypted readback."""
+    if len(payload) != 16:
+        raise ValueError("expected 16-byte calibration readback")
+    words = struct.unpack(">8H", payload)
+    offsets = []
+    for i in range(PROBE_COUNT):
+        value_c = _decode_offset(words[2 * i])
+        value_f = _decode_offset(words[2 * i + 1])
+        if value_f != fahrenheit_offset(value_c):
+            raise ValueError("calibration C/F companions do not match")
+        offsets.append(value_c)
+    return tuple(offsets)
