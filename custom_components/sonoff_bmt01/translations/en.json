@@ -10,7 +10,21 @@
         },
         "data_description": {
           "address": "Usually listed automatically as ck_… when the thermometer is on and in range.",
-          "key": "The eWeLink apikey (UUID format). If it is rejected, try the devicekey instead."
+          "key": "The raw account apikey used to bind this thermometer. Do not paste an MD5 digest."
+        }
+      },
+      "reconfigure": {
+        "title": "Replace eWeLink key",
+        "description": "Enter the raw apikey of the account currently bound to this thermometer. Your existing device and entity IDs are retained. The next Bluetooth connection validates the replacement.",
+        "data": {
+          "key": "New eWeLink key"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Update eWeLink key",
+        "description": "The thermometer rejected authentication. If it was rebound to another account, enter that account's raw apikey. The next Bluetooth connection validates it.",
+        "data": {
+          "key": "New eWeLink key"
         }
       }
     },
@@ -19,7 +33,9 @@
       "invalid_key": "The key cannot be empty"
     },
     "abort": {
-      "already_configured": "This thermometer is already set up"
+      "already_configured": "This thermometer is already set up",
+      "reauth_successful": "Key updated. The integration will reconnect to validate it.",
+      "reconfigure_successful": "Key updated. The integration will reconnect to validate it."
     }
   }
 }

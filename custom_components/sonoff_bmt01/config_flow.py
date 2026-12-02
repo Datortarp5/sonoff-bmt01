@@ -30,6 +30,42 @@ class BMT01ConfigFlow(ConfigFlow, domain=DOMAIN):
 
     VERSION = 1
 
+    async def async_step_reconfigure(self, user_input=None) -> ConfigFlowResult:
+        """Replace the account key while retaining entities and device identity."""
+        return await self._async_replace_key(
+            self._get_reconfigure_entry(), "reconfigure", user_input
+        )
+
+    async def async_step_reauth(self, entry_data) -> ConfigFlowResult:
+        """Start a repair flow after a rejected authentication."""
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(self, user_input=None) -> ConfigFlowResult:
+        """Accept a replacement key and retry through the normal session."""
+        return await self._async_replace_key(
+            self._get_reauth_entry(), "reauth_confirm", user_input
+        )
+
+    async def _async_replace_key(self, entry, step_id, user_input):
+        errors = {}
+        if user_input is not None:
+            key = user_input[CONF_KEY].strip()
+            if key:
+                return self.async_update_reload_and_abort(
+                    entry, data_updates={CONF_KEY: key}
+                )
+            errors[CONF_KEY] = "invalid_key"
+        # Never populate an existing secret back into a form.
+        return self.async_show_form(
+            step_id=step_id,
+            data_schema=vol.Schema({
+                vol.Required(CONF_KEY): TextSelector(
+                    TextSelectorConfig(type=TextSelectorType.PASSWORD)
+                )
+            }),
+            errors=errors,
+        )
+
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:

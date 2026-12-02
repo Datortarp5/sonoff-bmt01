@@ -9,7 +9,10 @@ from homeassistant.core import HomeAssistant
 from .client import BMT01Client
 from .const import CONF_KEY
 
-PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.BINARY_SENSOR]
+PLATFORMS: list[Platform] = [
+    Platform.SENSOR, Platform.BINARY_SENSOR, Platform.SELECT,
+    Platform.NUMBER, Platform.BUTTON,
+]
 
 type BMT01ConfigEntry = ConfigEntry[BMT01Client]
 

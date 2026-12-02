@@ -29,6 +29,9 @@ async def async_setup_entry(
         entities.append(BMT01ProbeSensor(client, index))
         entities.append(BMT01ProbeStatusSensor(client, index))
     entities.append(BMT01BatterySensor(client))
+    for index in range(PROBE_COUNT):
+        entities.append(BMT01OffsetSensor(client, index))
+    entities.append(BMT01SessionSensor(client))
     async_add_entities(entities)
 
 
@@ -107,3 +110,43 @@ class BMT01BatterySensor(BMT01Entity, SensorEntity):
     def native_value(self) -> int | None:
         """Battery percentage."""
         return self._client.battery
+
+
+class BMT01OffsetSensor(BMT01Entity, SensorEntity):
+    """Verified stored offset, always a Celsius difference."""
+
+    _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_icon = "mdi:tune"
+    # No temperature device class: converting an offset must not add 32.
+
+    def __init__(self, client: BMT01Client, index: int) -> None:
+        super().__init__(client, f"probe_{index + 1}_offset", f"Probe {index + 1} offset")
+        self._index = index
+
+    @property
+    def available(self) -> bool:
+        return self._client.connected and self._client.calibration_valid
+
+    @property
+    def native_value(self) -> int | None:
+        offsets = self._client.calibration_offsets
+        return offsets[self._index] if offsets is not None else None
+
+
+class BMT01SessionSensor(BMT01Entity, SensorEntity):
+    """Diagnostic connection stage, also useful while disconnected."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = [
+        "disconnected", "connecting", "authenticating", "syncing",
+        "ready", "reauth_required",
+    ]
+
+    def __init__(self, client: BMT01Client) -> None:
+        super().__init__(client, "session_state", "Connection stage")
+
+    @property
+    def native_value(self) -> str:
+        return self._client.session_state
