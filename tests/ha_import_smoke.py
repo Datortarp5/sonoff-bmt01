@@ -13,10 +13,23 @@ import sys
 import homeassistant
 
 
-manifest = (
-    Path(homeassistant.__file__).parent / "components" / "bluetooth" / "manifest.json"
-)
-requirements = json.loads(manifest.read_text())["requirements"]
+components = Path(homeassistant.__file__).parent / "components"
+visited = set()
+requirements = []
+
+
+def collect_requirements(domain):
+    """Include required integrations such as USB discovery, as HA itself does."""
+    if domain in visited:
+        return
+    visited.add(domain)
+    manifest = json.loads((components / domain / "manifest.json").read_text())
+    for dependency in manifest.get("dependencies", []):
+        collect_requirements(dependency)
+    requirements.extend(manifest.get("requirements", []))
+
+
+collect_requirements("bluetooth_adapters")
 subprocess.check_call([sys.executable, "-m", "pip", "install", *requirements])
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 importlib.import_module("custom_components.sonoff_bmt01")
@@ -26,3 +39,4 @@ for module in (
 ):
     importlib.import_module(f"custom_components.sonoff_bmt01.{module}")
 print("All integration platforms import with the minimum supported Home Assistant")
+
